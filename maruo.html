@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">  
+<head>  
+<meta charset="UTF-8" />  
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />  
+<title>لعبة ماريو المطورة</title>  
+<style>  
+  html, body {  
+    margin:0; height:100%; overflow:hidden;  
+    display:flex; flex-direction:column;  
+  }  
+  #game {  
+    flex:1;  
+    width:100%;  
+    display:block;  
+    background:#000;  
+  }  
+  .controls {  
+    position: relative;  
+    bottom:0; left:0; right:0;  
+    display: flex; justify-content: space-between; align-items: center;  
+    padding: 10px 20px; gap:10px;  
+    background: rgba(0,0,0,0.4);  
+  }  
+  .btn {  
+    width: 60px; height: 60px;  
+    border-radius: 50%; background: #fff8;  
+    border: 2px solid #fff; box-shadow: 0 8px 20px #0002;  
+    font-size: 24px; font-weight: bold;  
+  }  
+  .btn:active { transform: translateY(2px); }  
+  .hud {  
+    position: fixed; top: 10px; left: 10px;  
+    font-size: 20px; font-weight: bold;  
+    font-family: sans-serif; color: #fff;  
+    text-shadow: 1px 1px 5px #000;  
+  }  
+  .popup {  
+    position: fixed; top:0; left:0; right:0; bottom:0;  
+    background: rgba(0,0,0,0.7); display:flex; justify-content:center; align-items:center;  
+    flex-direction: column; gap:20px; font-family: sans-serif; display:none;  
+  }  
+  .popup button {  
+    padding:15px 30px; font-size:18px; font-weight:bold; border:none; border-radius:10px;  
+    cursor:pointer; box-shadow: 0 5px 15px #000;  
+  }  
+  .popup button.restart { background:#28a745; color:#fff; }  
+  .popup button.exit { background:#dc3545; color:#fff; }  
+</style>  
+</head>  
+<body>  
+<canvas id="game"></canvas>  
+<div class="hud" id="hud">𓆩˹𝐒𝐑𝐓˼𓆪 | النقاط: 0 / 100 | زمن: 0s</div>  
+
+<div class="controls">  
+  <button class="btn" id="left">▶︎</button>  
+  <button class="btn" id="jump">⤒</button>  
+  <button class="btn" id="shrink">⬇︎</button>  
+  <button class="btn" id="right">◀︎</button>  
+</div>  
+
+<div class="popup" id="winPopup">  
+  <h2 style="color:#fff;text-shadow:2px 2px 10px #000;">تهانينا 🎉 لقد جمع ماريو 100 𓆩˹𝐒𝐑𝐓˼𓆪</h2>  
+  <button class="restart" id="restartBtn">ابدأ من جديد</button>  
+  <button class="exit" id="exitBtn">الخروج من اللعبة</button>  
+</div>  
+
+<!-- 🎵 موسيقى خلفية ماريو -->  
+<audio id="bgMusic" src="sounds/mario-theme.mp3" loop autoplay></audio>  
+
+<script>  
+// ⚙️ إعدادات اللعبة مع سرعة متوسطة + فرامل قوية  
+const CONFIG = {   
+  gravity:1800,   
+  moveSpeed:120,   // سرعة متوسطة للحركة يمين/يسار  
+  jumpVelocity:600,   
+  friction:0.70,   // فرامل أقوى (يتوقف أسرع)  
+  maxVX:250,       // أقصى سرعة أفقية أقل  
+  maxVY:1600,   
+  tile:64   
+};  
+  
+const LEVEL = {  
+  width: 64*120, height: 64*12,  
+  spawn: { x: 64*2, y: 64*6 },  
+  platforms: [ { x:0, y:64*10, w:64*120, h:120 } ],  
+  coins: [],  
+  flag: { x:0, y:-500, w:100, h:120, visible:false, angle:0, dropping:false, targetY:0 }  
+};  
+  
+// توليد المنصات والعملات  
+function generatePlatformsAndCoins(){  
+  const totalPlatforms = 12;  
+  const baseY = 64*10;  
+  const minY = baseY-320;  
+  const maxY = baseY-150;  
+  const minGapX = 300, minGapY = 100;  
+  let platforms = [];  
+  
+  for(let i=0;i<totalPlatforms;i++){  
+    let valid=false,x,y,w;  
+    while(!valid){  
+      x = 64*(5+Math.floor(Math.random()*110));  
+      y = minY + Math.floor(Math.random()*(maxY-minY));  
+      w = 64*(4+Math.floor(Math.random()*3));  
+      valid = true;  
+      for(const p of platforms){  
+        if(Math.abs(p.x - x)<minGapX && Math.abs(p.y - y)<minGapY){ valid=false; break; }  
+      }  
+    }  
+    platforms.push({x,y,w,h:100});  
+  }  
+  LEVEL.platforms.push(...platforms);  
+  
+  // العملات  
+  const totalCoins = 150;  
+  const minDistance = 100;  
+  let placedCoins = [];  
+  for(let i=0;i<totalCoins;i++){  
+    let cx, cy, valid=false, tries=0;  
+    while(!valid && tries<1000){  
+      tries++;  
+      cx = 100 + Math.random() * (LEVEL.width-200);  
+      cy = 200 + Math.random() * (LEVEL.height-400);  
+      valid = true;  
+      for(const c of placedCoins){  
+        if(Math.hypot(c.x-cx, c.y-cy) < minDistance){ valid=false; break; }  
+      }  
+    }  
+    if(valid){  
+      let coin = {x:cx, y:cy, size:30, got:false};  
+      LEVEL.coins.push(coin);  
+      placedCoins.push(coin);  
+    }  
+  }  
+  
+  // مكان العلم  
+  const lastPlatform = platforms[platforms.length-1];  
+  LEVEL.flag.x = lastPlatform.x + lastPlatform.w/2;  
+  LEVEL.flag.targetY = lastPlatform.y - 120;  
+}  
+generatePlatformsAndCoins();  
+  
+const canvas=document.getElementById('game');  
+const ctx=canvas.getContext('2d');  
+function resize(){canvas.width=canvas.clientWidth; canvas.height=canvas.clientHeight;}  
+window.addEventListener('resize', resize); resize();  
+  
+const keys=new Set();  
+const touchState={left:false,right:false,jump:false,shrink:false};  
+document.addEventListener('keydown',e=>keys.add(e.code));  
+document.addEventListener('keyup',e=>keys.delete(e.code));  
+document.getElementById('left').onpointerdown=()=>touchState.left=true;  
+document.getElementById('left').onpointerup=()=>touchState.left=false;  
+document.getElementById('right').onpointerdown=()=>touchState.right=true;  
+document.getElementById('right').onpointerup=()=>touchState.right=false;  
+document.getElementById('jump').onpointerdown=()=>touchState.jump=true;  
+document.getElementById('jump').onpointerup=()=>touchState.jump=false;  
+document.getElementById('shrink').onpointerdown=()=>{  
+  touchState.shrink = !touchState.shrink;  
+  if(touchState.shrink){ player.h = 60; player.y += 60; } else { player.y -= 60; player.h = 120; }  
+};  
+  
+const marioImg=new Image();  
+marioImg.src="https://www.raed.net/img?id=1418739";   
+const bgImg=new Image();  
+bgImg.src="https://b.top4top.io/p_3533rhlt00.jpg";  
+const platformImg=new Image();  
+platformImg.src = "https://www2.0zz0.com/2025/09/05/15/937249036.png";  
+  
+const player={x:LEVEL.spawn.x,y:LEVEL.spawn.y,w:120,h:120,vx:0,vy:0,onGround:false};  
+let camX=0,collected=0,startTime=performance.now();  
+let elapsedTime=0,jumpCount=0;  
+const targetPoints = 100;  
+
+// 🎵 تشغيل موسيقى ماريو  
+const bgMusic = document.getElementById("bgMusic");  
+bgMusic.volume = 0.4;  
+bgMusic.play().catch(()=>{}); // بعض المتصفحات تحتاج تفاعل المستخدم  
+  
+function aabb(ax,ay,aw,ah,bx,by,bw,bh){return ax<bx+bw && ax+aw>bx && ay<by+bh && ay+ah>by;}  
+  
+function resolve(rect,platforms,axis){  
+  for(const p of platforms){  
+    if(!aabb(rect.x,rect.y,rect.w,rect.h,p.x,p.y,p.w,p.h)) continue;  
+    if(axis==='x'){ rect.vx>0? rect.x=p.x-rect.w : rect.x=p.x+p.w; rect.vx=0; }  
+    else { if(rect.vy>0 && rect.y+rect.h<=p.y+20){ rect.y=p.y-rect.h; rect.vy=0; rect.onGround=true; } }  
+  }  
+}  
+  
+function inputForward(){ return touchState.left; }  
+function inputBackward(){ return touchState.right; }  
+function inputJump(){ return touchState.jump||keys.has('Space')||keys.has('ArrowUp'); }  
+  
+function update(dt){  
+  if(inputForward()) player.vx+=CONFIG.moveSpeed;  
+  if(inputBackward()) player.vx-=CONFIG.moveSpeed;  
+  player.vx=Math.max(-CONFIG.maxVX,Math.min(CONFIG.maxVX,player.vx));  
+  if(player.onGround&&!inputForward()&&!inputBackward()) player.vx*=CONFIG.friction;  
+  if(inputJump()&&jumpCount<2){  
+    let jumpPower=jumpCount===1?CONFIG.jumpVelocity*1.5:CONFIG.jumpVelocity;  
+    player.vy=-jumpPower; jumpCount++; player.onGround=false; touchState.jump=false;  
+  }  
+  player.vy+=CONFIG.gravity*dt;  
+  player.x+=player.vx*dt; resolve(player,LEVEL.platforms,'x');  
+  player.y+=player.vy*dt; player.onGround=false; resolve(player,LEVEL.platforms,'y');  
+  if(player.onGround) jumpCount=0;  
+  
+  // جمع العملات  
+  for(const c of LEVEL.coins){  
+    if(!c.got && aabb(player.x,player.y,player.w,player.h,c.x-c.size/2,c.y-c.size/2,c.size*2,c.size*2)){  
+      c.got=true; collected++;  
+    }  
+  }  
+  
+  camX=player.x-canvas.width/2;  
+  if(camX<0) camX=0;  
+  if(camX>LEVEL.width - canvas.width) camX = LEVEL.width - canvas.width;  
+  elapsedTime = performance.now() - startTime;  
+  
+  // ظهور العلم عند 100 نقطة  
+  if(collected >= targetPoints && !LEVEL.flag.visible){  
+    LEVEL.flag.visible = true;  
+    LEVEL.flag.dropping = true;  
+    LEVEL.flag.y = -300;   
+    LEVEL.platforms = [];  
+  }  
+  
+  if(LEVEL.flag.dropping){  
+    LEVEL.flag.y += 200*dt;   
+    if(LEVEL.flag.y >= LEVEL.flag.targetY){  
+      LEVEL.flag.y = LEVEL.flag.targetY;  
+      LEVEL.flag.dropping = false;  
+    }  
+  }  
+  
+  if(LEVEL.flag.visible && aabb(player.x,player.y,player.w,player.h,LEVEL.flag.x-20,LEVEL.flag.y,40,LEVEL.flag.h)){  
+    document.getElementById('winPopup').style.display = "flex";  
+    bgMusic.pause(); // ⏹️ إيقاف الموسيقى عند الفوز  
+  }  
+}  
+  
+function drawTextCoin(x,y,size,t){  
+  ctx.save();  
+  ctx.font=`bold ${size}px Arial`;  
+  ctx.textAlign="center"; ctx.textBaseline="middle";  
+  ctx.shadowColor="#ffd700"; ctx.shadowBlur=25;  
+  ctx.fillStyle=(Math.sin(t/500)>0)?"#ffff99":"#ffd700";  
+  ctx.fillText("𓆩˹𝐒𝐑𝐓˼𓆪",x,y);  
+  ctx.restore();  
+}  
+  
+function drawBackground(){  
+  ctx.fillStyle="#000"; ctx.fillRect(0,0,canvas.width,canvas.height);  
+  if(!(bgImg.complete&&bgImg.naturalWidth)) return;  
+  const scale=canvas.height/LEVEL.height;  
+  ctx.save(); ctx.scale(scale,scale);  
+  const imgH=LEVEL.height;  
+  const imgW=(bgImg.naturalWidth/bgImg.naturalHeight)*imgH;  
+  const repeatCount=Math.ceil(LEVEL.width/imgW)+2;  
+  for(let i=0;i<repeatCount;i++) ctx.drawImage(bgImg,i*imgW-(camX%imgW),0,imgW,imgH);  
+  ctx.restore();  
+}  
+  
+function draw(){  
+  drawBackground();  
+  ctx.save(); let scale=canvas.height/LEVEL.height; ctx.scale(scale,scale); ctx.translate(-camX,0);  
+  
+  for(const p of LEVEL.platforms){  
+    if(platformImg.complete && platformImg.naturalWidth){  
+      const sw = platformImg.naturalWidth; const sh = platformImg.naturalHeight;  
+      const scaleY = p.h / sh; const drawWidth = sw * scaleY;  
+      const repeatCount = Math.ceil(p.w / drawWidth);  
+      for (let i=0;i<repeatCount;i++) ctx.drawImage(platformImg,p.x + i*drawWidth, p.y, drawWidth, p.h);  
+    } else { ctx.fillStyle="#c8a87a"; ctx.fillRect(p.x,p.y,p.w,p.h); }  
+  }  
+  
+  for(const c of LEVEL.coins) if(!c.got) drawTextCoin(c.x,c.y,c.size,performance.now());  
+  ctx.drawImage(marioImg,player.x,player.y,player.w,player.h);  
+  
+  if(LEVEL.flag.visible){  
+    LEVEL.flag.angle += 0.05;  
+    const swayX=Math.sin(LEVEL.flag.angle)*20;  
+    const swayY=Math.sin(LEVEL.flag.angle*2)*5;  
+    ctx.fillStyle = "#666";  
+    ctx.fillRect(LEVEL.flag.x-5, LEVEL.flag.y, 10, LEVEL.flag.h);  
+    ctx.font="150px sans-serif";  
+    ctx.textAlign="center"; ctx.textBaseline="bottom";  
+    ctx.shadowColor="#00ff00"; ctx.shadowBlur=30;  
+    ctx.fillText("🇱🇾", LEVEL.flag.x + swayX, LEVEL.flag.y + swayY);  
+  }  
+  
+  ctx.restore();  
+  document.getElementById('hud').textContent=`𓆩˹𝐒𝐑𝐓˼𓆪 | النقاط: ${collected} / ${targetPoints} | زمن: ${(elapsedTime/1000).toFixed(1)}s`;  
+}  
+  
+let last=performance.now();  
+function loop(now){ const dt=Math.min(0.033,(now-last)/1000); last=now; update(dt); draw(); requestAnimationFrame(loop); }  
+requestAnimationFrame(loop);  
+  
+document.getElementById('restartBtn').onclick = ()=>{ location.reload(); };  
+document.getElementById('exitBtn').onclick = ()=>{ window.close(); };  
+</script>  
+</body>  
+</html>
